@@ -157,8 +157,13 @@ function q_end = moveL(q0, pg, Qg)
     fprintf('  Μέγιστη απόκλιση από ευθεία   = %.3f mm\n', max_dev * 1000);
 
     % 7. Γραφήματα: Αριστερά 3D Animation | Δεξιά Θέσεις q(t) & Ταχύτητες dq/dt
-    figure('Name', 'Part 6 - moveL (Rodrigues & Ζυγισμένος Ψευδοαντίστροφος)', ...
-           'Position', [80 100 1220 620]);
+    if ~ishandle(60)
+        figure(60);
+        set(60, 'Name', 'moveL (Χώρος Εργασίας)', 'Position', [80 100 1220 620]);
+    else
+        figure(60);
+        clf(60);
+    end
 
     subplot(2, 2, 2);
     plot(t, Q_traj', 'LineWidth', 1.4);
