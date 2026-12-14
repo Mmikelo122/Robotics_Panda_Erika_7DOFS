@@ -1,95 +1,67 @@
 function q_sol = panda_ikine(q0, p)
-% PANDA_IKINE Αριθμητική επίλυση αντίστροφου κινηματικού προβλήματος θέσης
-% για το ρομπότ 7 βαθμών ελευθερίας Franka Emika Panda, με ταυτόχρονη
-% μεγιστοποίηση του ύψους του αγκώνα μέσω προβολής στον μηδενοχώρο.
-%
-% Είσοδοι:
-%   q0    : Αρχική διαμόρφωση αρθρώσεων (7x1 σε rad)
-%   p     : Επιθυμητή θέση του άκρου στον χώρο εργασίας (3x1 σε m)
-%
-% Έξοδος:
-%   q_sol : Τελική διαμόρφωση αρθρώσεων (7x1 σε rad)
+% PANDA_IKINE Αριθμητική επίλυση αντίστροφου κινηματικού θέσης για το Panda
+% με μεγιστοποίηση του ύψους του αγκώνα μέσω προβολής στον μηδενοχώρο.
+%   q0 : αρχική διαμόρφωση (7x1, rad)
+%   p  : επιθυμητή θέση άκρου (3x1, m)
 
-% Μετατροπή εισόδων σε διανύσματα-στήλες (7x1 και 3x1)
-q   = q0(:);
-p_d = p(:);
+    q = q0(:);
+    p_d = p(:);
 
-% Φόρτωση του μοντέλου Panda (persistent ώστε να φορτώνεται μόνο μία φορά)
-persistent robot
-if isempty(robot)
-    robot = loadrobot("frankaEmikaPanda", "DataFormat", "column");
-end
-
-% Ονόματα πλαισίων στο μοντέλο του Robotic Systems Toolbox
-eeName    = 'panda_hand';   % Πλαίσιο άκρου (ίδιο με το step2.m)
-elbowName = 'panda_link4';  % Πλαίσιο αγκώνα (4η άρθρωση του Panda)
-
-% Φυσικά όρια των 7 αρθρώσεων του Franka Emika Panda (σε rad)
-q_min = [-2.8973; -1.7628; -2.8973; -3.0718; -2.8973; -0.0175; -2.8973];
-q_max = [ 2.8973;  1.7628;  2.8973; -0.0698;  2.8973;  3.7525;  2.8973];
-
-% Παράμετροι επαναληπτικού αλγορίθμου (Newton-Raphson + Μηδενοχώρος)
-max_iter = 2000;    % Μέγιστος αριθμός επαναλήψεων
-tol_p    = 1e-4;    % Ανοχή σφάλματος θέσης άκρου (0.1 mm)
-tol_q    = 1e-5;    % Ανοχή μεταβολής αρθρώσεων (σταθεροποίηση αγκώνα)
-gamma    = 0.5;     % Βήμα σύγκλισης κύριας εργασίας (θέση άκρου)
-gamma_n  = 0.15;    % Βήμα στον μηδενοχώρο (ανύψωση αγκώνα)
-lambda   = 1e-4;    % Μικρή απόσβεση (DLS) για ευστάθεια κοντά σε ιδιάζουσες θέσεις
-max_step = 0.2;     % Μέγιστη επιτρεπτή μεταβολή αρθρώσεων ανά βήμα (rad)
-
-% Κύριος επαναληπτικός βρόχος
-for k = 1:max_iter
-    % Συμπλήρωση των 2 αρθρώσεων των δακτύλων με 0 (το μοντέλο έχει 9 αρθρώσεις)
-    q_full = [q; 0; 0];
-
-    % 1. Ευθύ κινηματικό f(q) μέσω getTransform -> τρέχουσα θέση άκρου (3x1)
-    g0e   = getTransform(robot, q_full, eeName);
-    p_cur = g0e(1:3, 4);
-
-    % 2. Σφάλμα θέσης: e = p_d - f(q)
-    e = p_d - p_cur;
-    err_norm = norm(e);
-
-    % 3. Υπολογισμός Μεταφορικής Ιακωβιανής άκρου Jp (3x7)
-    % ΠΡΟΣΟΧΗ: Στο MATLAB οι γραμμές 1:3 είναι η γωνιακή (ω) και 4:6 η γραμμική (v)
-    J_ee = geometricJacobian(robot, q_full, eeName);
-    Jp   = J_ee(4:6, 1:7);
-
-    % 4. Δεξιός ψευδοαντίστροφος με ελάχιστη απόσβεση: Jp^+ = Jp' * (Jp*Jp' + λ^2*I)^(-1)
-    Jp_pinv = Jp' / (Jp * Jp' + (lambda^2) * eye(3));
-
-    % 5. Όρος κύριας εργασίας (Newton-Raphson στον χώρο εργασίας)
-    % (Εναλλακτικά, για απλό Gradient Descent θα ήταν: dq_task = gamma * (Jp' * e);)
-    dq_task = gamma * (Jp_pinv * e);
-
-    % 6. Δευτερεύων όρος στον μηδενοχώρο για μεγιστοποίηση του ύψους z του αγκώνα
-    % Πίνακας προβολής στον μηδενοχώρο: N = I_7 - Jp^+ * Jp (7x7)
-    N = eye(7) - Jp_pinv * Jp;
-
-    % Κλίση του ύψους z του αγκώνα ως προς q:
-    % Είναι ακριβώς η 6η γραμμή της geometricJacobian του πλαισίου panda_link4
-    J_elbow = geometricJacobian(robot, q_full, elbowName);
-    grad_z  = J_elbow(6, 1:7)';   % Διάνυσμα-στήλη (7x1)
-
-    % Ανάβαση κλίσης (gradient ascent) φιλτραρισμένη από τον μηδενοχώρο
-    dq_null = gamma_n * (N * grad_z);
-
-    % 7. Συνολική ενημέρωση αρθρώσεων (με περιορισμό βήματος και φυσικών ορίων)
-    dq = dq_task + dq_null;
-    if norm(dq) > max_step
-        dq = dq * (max_step / norm(dq));
+    persistent robot
+    if isempty(robot)
+        robot = loadrobot("frankaEmikaPanda", "DataFormat", "column");
     end
 
-    q_next = min(max(q + dq, q_min), q_max);
-    step_actual = norm(q_next - q);
-    q = q_next;
+    eeName = 'panda_hand';
+    elbowName = 'panda_link4';
 
-    % 8. Συνθήκη τερματισμού: μηδενικό σφάλμα θέσης ΚΑΙ σταθεροποίηση αγκώνα
-    if (err_norm < tol_p) && (step_actual < tol_q)
-        break;
+    % Όρια των 7 αρθρώσεων του Franka Emika Panda (rad)
+    q_min = [-2.8973; -1.7628; -2.8973; -3.0718; -2.8973; -0.0175; -2.8973];
+    q_max = [ 2.8973;  1.7628;  2.8973; -0.0698;  2.8973;  3.7525;  2.8973];
+
+    max_iter = 2000;
+    tol_p = 1e-4;
+    tol_q = 1e-5;
+    gamma = 0.5;
+    gamma_n = 0.15;
+    lambda = 1e-4;
+    max_step = 0.2;
+
+    for k = 1:max_iter
+        q_full = [q; 0; 0];
+
+        g0e = getTransform(robot, q_full, eeName);
+        p_cur = g0e(1:3, 4);
+        e = p_d - p_cur;
+        err_norm = norm(e);
+
+        % Μεταφορική Ιακωβιανή άκρου (γραμμές 4:6 στο MATLAB)
+        J_ee = geometricJacobian(robot, q_full, eeName);
+        Jp = J_ee(4:6, 1:7);
+
+        % Δεξιός ψευδοαντίστροφος με μικρή απόσβεση (DLS)
+        Jp_pinv = Jp' / (Jp * Jp' + (lambda^2) * eye(3));
+        dq_task = gamma * (Jp_pinv * e);
+
+        % Προβολή στον μηδενοχώρο για μεγιστοποίηση του z του αγκώνα
+        N = eye(7) - Jp_pinv * Jp;
+        J_elbow = geometricJacobian(robot, q_full, elbowName);
+        grad_z = J_elbow(6, 1:7)';
+        dq_null = gamma_n * (N * grad_z);
+
+        dq = dq_task + dq_null;
+        if norm(dq) > max_step
+            dq = dq * (max_step / norm(dq));
+        end
+
+        q_next = min(max(q + dq, q_min), q_max);
+        step_actual = norm(q_next - q);
+        q = q_next;
+
+        if (err_norm < tol_p) && (step_actual < tol_q)
+            break;
+        end
     end
-end
 
-% Επιστροφή τελικής διαμόρφωσης (7x1)
-q_sol = q;
+    q_sol = q;
 end

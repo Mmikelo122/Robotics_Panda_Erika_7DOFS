@@ -1,41 +1,30 @@
 function q_end = moveJ(q0, pg, alpha)
-% MOVEJ Κίνηση στον χώρο των αρθρώσεων (Joint Space) με:
-%   alpha = 0 : 5-βάθμιο πολυώνυμο (μηδενικές αρχικές/τελικές ταχύτητες & επιταχύνσεις)
-%   alpha = 1 : Παραβολική μίξη (τραπεζοειδές προφίλ ταχύτητας)
-%
-% Είσοδοι:
-%   q0    : Αρχική διαμόρφωση αρθρώσεων (7x1 σε rad)
-%   pg    : Επιθυμητή τελική θέση άκρου (3x1 σε m)
-%   alpha : 0 ή 1
-%
-% Έξοδος (προαιρετική):
-%   q_end : Τελική διαμόρφωση qg (7x1 σε rad)
+% MOVEJ Κίνηση στον χώρο των αρθρώσεων (joint space).
+%   q0    : αρχική διαμόρφωση (7x1, rad)
+%   pg    : τελική θέση άκρου (3x1, m)
+%   alpha : 0 για 5-βάθμιο πολυώνυμο, 1 για παραβολική μίξη
 
     q0 = q0(:);
     pg = pg(:);
 
-    % 1. Φόρτωση μοντέλου Panda
     persistent robot
     if isempty(robot)
         robot = loadrobot("frankaEmikaPanda", "DataFormat", "column");
     end
     eeName = 'panda_hand';
 
-    % 2. Εύρεση τελικής διαμόρφωσης qg μέσω της panda_ikine (Ζητούμενο 3)
     qg = panda_ikine(q0, pg);
     q_end = qg;
 
-    % 3. Χρόνος κίνησης T και χρονικό βήμα dt
-    T  = 3.0;
+    T = 3.0;
     dt = 0.05;
-    t  = 0:dt:T;
-    N  = length(t);
+    t = 0:dt:T;
+    N = length(t);
 
-    dq_tot  = qg - q0;
-    Q_traj  = zeros(7, N);
-    dQ_traj = zeros(7, N); % Έξτρα για επαλήθευση προφίλ ταχύτητας
+    dq_tot = qg - q0;
+    Q_traj = zeros(7, N);
+    dQ_traj = zeros(7, N);
 
-    % 4. Υπολογισμός τροχιάς q(t) και ταχύτητας dq/dt στον χώρο αρθρώσεων
     if alpha == 0
         profile_name = '5-βάθμιο Πολυώνυμο (a = 0)';
         k0 = q0;
@@ -48,12 +37,11 @@ function q_end = moveJ(q0, pg, alpha)
             Q_traj(:, i)  = k0 + k3*ti^3 + k4*ti^4 + k5*ti^5;
             dQ_traj(:, i) = 3*k3*ti^2 + 4*k4*ti^3 + 5*k5*ti^4;
         end
-
     elseif alpha == 1
         profile_name = 'Παραβολική Μίξη (a = 1)';
-        tb = 0.25 * T;                   % Χρόνος μίξης (tb < T/2)
-        ac = dq_tot / (tb * (T - tb));   % Σταθερά επιτάχυνσης/επιβράδυνσης
-        vc = ac * tb;                    % Ταχύτητα πλεύσης (γραμμικό τμήμα)
+        tb = 0.25 * T;
+        ac = dq_tot / (tb * (T - tb));
+        vc = ac * tb;
 
         for i = 1:N
             ti = t(i);
@@ -69,10 +57,10 @@ function q_end = moveJ(q0, pg, alpha)
             end
         end
     else
-        error('Η παράμετρος alpha πρέπει να είναι 0 (5-βάθμιο) ή 1 (παραβολική μίξη).');
+        error('Η παράμετρος alpha πρέπει να είναι 0 ή 1.');
     end
 
-    % 5. Ευθύ κινηματικό για το 3D μονοπάτι του άκρου
+    % Ευθύ κινηματικό για το 3D μονοπάτι του άκρου
     P_traj = zeros(3, N);
     for i = 1:N
         g0e = getTransform(robot, [Q_traj(:, i); 0; 0], eeName);
@@ -81,10 +69,10 @@ function q_end = moveJ(q0, pg, alpha)
     p0 = P_traj(:, 1);
     pf = P_traj(:, end);
 
-    % Μέγιστη απόκλιση από την ιδανική ευθεία p0 -> pg
+    % Μέγιστη απόκλιση από την ευθεία p0 -> pg
     line_vec = pg - p0;
     line_len = norm(line_vec);
-    max_dev  = 0;
+    max_dev = 0;
     if line_len > 1e-6
         for i = 1:N
             dist_i = norm(cross(P_traj(:, i) - p0, line_vec)) / line_len;
@@ -99,46 +87,70 @@ function q_end = moveJ(q0, pg, alpha)
     fprintf('  Τελικό σφάλμα θέσης         = %.2e m\n', norm(pg - pf));
     fprintf('  Μέγιστη απόκλιση από ευθεία = %.2f cm\n', max_dev * 100);
 
-    % 6. Γραφήματα: Αριστερά 3D animation | Δεξιά q(t) και dq/dt
-    figure('Name', sprintf('Part 5 - moveJ (%s)', profile_name), ...
-           'Position', [80 100 1200 600]);
+    % Όρια 3D αξόνων προσαρμοσμένα στο ρομπότ και στην τροχιά
+    keyBodies = {'panda_link2', 'panda_link4', 'panda_link6'};
+    sampleIdx = round(linspace(1, N, 5));
+    pts = [[0; 0; 0], P_traj, p0, pg];
+    for idx = sampleIdx
+        qf = [Q_traj(:, idx); 0; 0];
+        for b = 1:numel(keyBodies)
+            Tb = getTransform(robot, qf, keyBodies{b});
+            pts = [pts, Tb(1:3, 4)]; %#ok<AGROW>
+        end
+    end
+    pad = 0.16;
+    cx = 0.5 * (min(pts(1, :)) + max(pts(1, :)));
+    cy = 0.5 * (min(pts(2, :)) + max(pts(2, :)));
+    z_min = max(-0.05, min(pts(3, :)) - 0.06);
+    z_max = max(pts(3, :)) + pad;
+    span = max([max(pts(1, :)) - min(pts(1, :)) + 2*pad, ...
+                max(pts(2, :)) - min(pts(2, :)) + 2*pad, ...
+                z_max - z_min]);
+    x_lim = cx + [-0.5 0.5] * span;
+    y_lim = cy + [-0.5 0.5] * span;
+    z_lim = [z_min, z_min + span];
 
-    subplot(2, 2, 2);
+    figure('Name', sprintf('Μέρος 5 - moveJ (%s)', profile_name), ...
+           'Position', [80 90 1240 650]);
+
+    ax_q = subplot(2, 2, 2);
     plot(t, Q_traj', 'LineWidth', 1.4);
     grid on; ylabel('q (rad)');
     title(['Θέσεις Αρθρώσεων - ' profile_name]);
     legend('q_1','q_2','q_3','q_4','q_5','q_6','q_7', ...
-           'Location', 'eastoutside', 'FontSize', 7);
+           'Location', 'eastoutside', 'FontSize', 8);
 
-    subplot(2, 2, 4);
+    ax_dq = subplot(2, 2, 4);
     plot(t, dQ_traj', 'LineWidth', 1.4);
     grid on; xlabel('Χρόνος t (s)'); ylabel('dq/dt (rad/s)');
-    title('Ταχύτητες Αρθρώσεων (Επαλήθευση)');
+    title('Ταχύτητες Αρθρώσεων');
+    drawnow;
+    ax_dq.Position(1) = ax_q.Position(1);
+    ax_dq.Position(3) = ax_q.Position(3);
 
-    % 3D animation & χάραξη μονοπατιού σε πραγματικό χρόνο
     ax3d = subplot(2, 2, [1 3]);
+    set(ax3d, 'Position', [0.06 0.20 0.42 0.68]);
     show(robot, [Q_traj(:, 1); 0; 0], 'Parent', ax3d, 'PreservePlot', false, 'Frames', 'off');
     hold(ax3d, 'on');
 
-    h_line = plot3(ax3d, [p0(1) pg(1)], [p0(2) pg(2)], [p0(3) pg(3)], 'y--', 'LineWidth', 1.8);
+    h_line = plot3(ax3d, [p0(1) pg(1)], [p0(2) pg(2)], [p0(3) pg(3)], ...
+                   '--', 'Color', [1 0.8 0.15], 'LineWidth', 1.8);
     h_p0   = plot3(ax3d, p0(1), p0(2), p0(3), 'go', 'MarkerSize', 8, 'MarkerFaceColor', 'g');
     h_pg   = plot3(ax3d, pg(1), pg(2), pg(3), 'ro', 'MarkerSize', 8, 'MarkerFaceColor', 'r');
-    h_path = plot3(ax3d, P_traj(1, 1), P_traj(2, 1), P_traj(3, 1), 'b-', 'LineWidth', 2.5);
-
-    legend(ax3d, [h_path, h_line, h_p0, h_pg], ...
-        {'Μονοπάτι Άκρου (moveJ)', 'Ευθεία p_0 \rightarrow p_g', ...
-        'Αρχή p_0', 'Στόχος p_g'}, ...
-        'Location', 'southeast', 'AutoUpdate', 'off');
+    h_path = plot3(ax3d, P_traj(1, 1), P_traj(2, 1), P_traj(3, 1), ...
+                   '-', 'Color', [0.1 0.75 1], 'LineWidth', 2.5);
 
     grid(ax3d, 'on');
     axis(ax3d, 'equal');
-    xlim(ax3d, [-0.9 0.9]); ylim(ax3d, [-0.9 0.9]); zlim(ax3d, [-0.1 1.2]);
+    xlim(ax3d, x_lim); ylim(ax3d, y_lim); zlim(ax3d, z_lim);
     view(ax3d, 135, 25);
     xlabel(ax3d, 'X (m)'); ylabel(ax3d, 'Y (m)'); zlabel(ax3d, 'Z (m)');
     title(ax3d, sprintf('moveJ (Απόκλιση από ευθεία: %.1f cm)', max_dev * 100));
-    legend(ax3d, [h_path, h_line, h_p0, h_pg], ...
-           {'Μονοπάτι Άκρου (moveJ)', 'Ευθεία p_0 \rightarrow p_g', ...
-            'Αρχή p_0', 'Στόχος p_g'}, 'Location', 'northwest');
+    lgd = legend(ax3d, [h_path, h_line, h_p0, h_pg], ...
+                 {'Μονοπάτι άκρου (moveJ)', 'Ευθεία p_0 \rightarrow p_g', ...
+                  'Αρχή p_0', 'Στόχος p_g'}, ...
+                 'NumColumns', 2, 'AutoUpdate', 'off');
+    lgd.Position = [0.11 0.015 0.34 0.075];
 
     for i = 1:N
         show(robot, [Q_traj(:, i); 0; 0], 'Parent', ax3d, ...
